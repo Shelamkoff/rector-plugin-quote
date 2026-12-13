@@ -19,10 +19,10 @@ function mergeField(left, right, separator = '') {
 /**
  * Create the immutable Quote v2 definition with stable rich-text fields.
  * @param {{injectStyles?: boolean, css?: string}} [config]
- * @returns {import('../../plugin-kit/types').BlockPluginDefinition<{text:string, caption:string}>}
+ * @returns {import('@shelamkoff/rector-model/plugin-kit/types').BlockPluginDefinition<{text:string, caption:string}>}
  */
 export function createQuotePlugin(config = {}) {
-  /** @type {import('../../plugin-kit/types').BlockCapabilities<{text:string,caption:string}>} */
+  /** @type {import('@shelamkoff/rector-model/plugin-kit/types').BlockCapabilities<{text:string,caption:string}>} */
   const capabilities=Object.freeze({
     selectionSlice:createTextSelectionSlice(quoteDataSchema),
     formatting:Object.freeze({inlineTools:true}),
@@ -35,7 +35,7 @@ export function createQuotePlugin(config = {}) {
         }
       },
     }),
-    shortcuts:Object.freeze(/** @type {import('../../plugin-kit/types').ShortcutCapability<any>} */ ({
+    shortcuts:Object.freeze(/** @type {import('@shelamkoff/rector-model/plugin-kit/types').ShortcutCapability<any>} */ ({
       handle(input){
         if(input.key!=='Tab')return null
         if(!input.shiftKey&&input.fieldKey==='text')return {kind:'focus',target:{fieldKey:'caption',offset:'start'}}
