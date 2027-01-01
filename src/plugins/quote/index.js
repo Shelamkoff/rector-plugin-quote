@@ -1,11 +1,11 @@
-import { isRichTextEmpty } from '@shelamkoff/rector-model/shared/richTextEmpty.js'
 // @ts-check
-import { definitionStyles } from '../shared/definitionStyles.js'
-import { setSanitizedHtml } from '@shelamkoff/rector-model/plugin-kit/index.js'
+import { createPairedTextCapabilities } from '@shelamkoff/rector-model/plugins/shared/textClipboardSlice.js'
+import { definitionStyles } from '@shelamkoff/rector-model/plugins/shared/definitionStyles.js'
+import { createRichTextFields } from '@shelamkoff/rector-model/plugins/shared/richTextFields.js'
 import { quoteDataSchema } from '@shelamkoff/rector-model/shared/blockSchemas/quote.js'
-import { acceptsTextPayload, richTextFromPayload } from '@shelamkoff/rector-model/plugins/shared/textConversion.js'
-import { createTextSelectionSlice } from '../shared/textSelectionSlice.js'
-import { mergeRichText } from '../shared/mergeRichText.js'
+import { createPairedTextConversion } from '@shelamkoff/rector-model/plugins/shared/textConversion.js'
+import { createTextSelectionSlice } from '@shelamkoff/rector-model/plugins/shared/textSelectionSlice.js'
+import { mergeRichText } from '@shelamkoff/rector-model/plugins/shared/mergeRichText.js'
 
 const editorStyles = new URL('./quote.css?no-inline', import.meta.url).href
 const ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M9 5a2 2 0 0 1 2 2v6c0 3.13 -1.65 5.193 -4.757 5.97a1 1 0 1 1 -.486 -1.94c2.227 -.557 3.243 -1.827 3.243 -4.03v-1h-3a2 2 0 0 1 -1.995 -1.85l-.005 -.15v-3a2 2 0 0 1 2 -2z"/><path d="M18 5a2 2 0 0 1 2 2v6c0 3.13 -1.65 5.193 -4.757 5.97a1 1 0 1 1 -.486 -1.94c2.227 -.557 3.243 -1.827 3.243 -4.03v-1h-3a2 2 0 0 1 -1.995 -1.85l-.005 -.15v-3a2 2 0 0 1 2 -2z"/></svg>'
@@ -26,7 +26,7 @@ export function createQuotePlugin(config = {}) {
   const capabilities=Object.freeze({
     selectionSlice:createTextSelectionSlice(quoteDataSchema),
     formatting:Object.freeze({inlineTools:true}),
-    empty:Object.freeze({isEmpty:(data,context)=>isRichTextEmpty(data.text,context)&&isRichTextEmpty(data.caption,context)}),
+    ...createPairedTextCapabilities('Quote','text','caption'),
     merge:Object.freeze({
       merge(target,source,context){
         return {
@@ -43,59 +43,24 @@ export function createQuotePlugin(config = {}) {
         return null
       },
     })),
-    conversion:Object.freeze({
-      selectionMode:'per-block',
-      export(data){
-        return {kind:'rich-text',data:{text:[data.text,data.caption].filter(Boolean).join('<br>')}}
-      },
-      canImport(payload){
-        return acceptsTextPayload(payload)
-      },
-      import(payload){
-        return {text:richTextFromPayload(payload),caption:''}
-      },
-    }),
-    clipboard:Object.freeze({
-      slice(data,context){
-        const text=context.field('text')
-        const caption=context.field('caption')
-        if(!text&&!caption)throw new Error('Quote clipboard selection does not intersect a field')
-        const selected={
-          text:text?.selected??'',
-          caption:caption?.selected??'',
-        }
-        const remaining={
-          text:text?text.before+text.after:data.text,
-          caption:caption?caption.before+caption.after:data.caption,
-        }
-        return {
-          parts:[{kind:/** @type {'local-block'} */ ('local-block'),data:selected}],
-          remaining:isRichTextEmpty(remaining.text,context)&&isRichTextEmpty(remaining.caption,context)
-            ?null:remaining,
-          focus:null,
-        }
-      },
-    }),
+    conversion:createPairedTextConversion('text','caption',text=>({text,caption:''}),'per-block'),
     htmlImport:Object.freeze({
       matchesRoot(element){
         return element.tagName==='BLOCKQUOTE'
           ||(element.tagName==='FIGURE'&&!!element.querySelector(':scope > blockquote'))
       },
       importRoot(element,context){
-        const blockquote=element.tagName==='BLOCKQUOTE'
-          ?element
-          :element.querySelector(':scope > blockquote')
-        if(!blockquote)throw new TypeError('Quote HTML root is missing blockquote content')
-        const figureCaption=element.tagName==='FIGURE'
-          ?element.querySelector(':scope > figcaption, :scope > cite')
-          :null
-        // Keep an embedded attribution separate from quotation text, as in
-        // the public Quote Paste contract. Clone before removing it so the
-        // importer never changes the caller's detached HTML input.
-        const text=/** @type {Element} */(blockquote.cloneNode(true))
-        const nestedCaption=figureCaption?null:text.querySelector('cite, footer, figcaption')
-        const caption=figureCaption??nestedCaption
-        nestedCaption?.remove()
+        // A figure can contain multiple quotations and introductory text.
+        // Extract the attribution on a copy and serialize the remaining root.
+        const root=/** @type {Element} */(element.cloneNode(true))
+        const figure=root.tagName==='FIGURE'
+        const quote=figure?root.querySelector(':scope > blockquote'):root
+        if(!quote)throw new TypeError('Quote HTML root is missing blockquote content')
+        const caption=(figure?root.querySelector(':scope > figcaption, :scope > cite'):null)
+          ??quote.querySelector('cite, footer, figcaption')
+        caption?.remove()
+        const text=figure&&[...root.childNodes].some(node=>node!==quote
+          &&(node.nodeType===1||node.textContent?.trim()))?root:quote
         return {
           text:context.serializeRichText(text),
           caption:caption?context.serializeRichText(caption):'',
@@ -121,37 +86,28 @@ export function createQuotePlugin(config = {}) {
           wrapper.className='oe-quote'
           const text=document.createElement('blockquote')
           text.className='oe-quote__text'
-          text.contentEditable=context.isReadOnly()?'false':'true'
           text.dataset.placeholder=runtimeContext.t('textPlaceholder','Quote')
-          if(initial.text) setSanitizedHtml(text,initial.text)
           const caption=document.createElement('cite')
           caption.className='oe-quote__caption'
-          caption.contentEditable=context.isReadOnly()?'false':'true'
           caption.dataset.placeholder=runtimeContext.t('captionPlaceholder','Caption')
-          if(initial.caption) setSanitizedHtml(caption,initial.caption)
           wrapper.append(text,caption)
 
+          const fields = createRichTextFields({ text, caption }, initial)
           let readOnly=context.isReadOnly()
+          fields.setReadOnly(readOnly)
           let instanceDestroyed=false
 
           return {
             element:wrapper,
-            read:()=>({text:text.innerHTML.trim(),caption:caption.innerHTML.trim()}),
+            read:fields.read,
+            editableFields:fields.editableFields,
             update(next,previous){
-              if(instanceDestroyed) return
-              // Native input can advance the canonical field without calling
-              // update. Hydrated widget HTML is not its persisted token text.
-              if(previous?.text!==next.text&&text.innerHTML!==next.text) setSanitizedHtml(text,next.text)
-              if(previous?.caption!==next.caption&&caption.innerHTML!==next.caption) setSanitizedHtml(caption,next.caption)
+              if(instanceDestroyed)return
+              fields.update(next,previous)
             },
-            editableFields:()=>Object.freeze([
-              Object.freeze({key:'text',element:text,mode:/** @type {'rich-text'} */('rich-text')}),
-              Object.freeze({key:'caption',element:caption,mode:/** @type {'rich-text'} */('rich-text')}),
-            ]),
             setReadOnly(value){
               readOnly=value
-              text.contentEditable=value?'false':'true'
-              caption.contentEditable=value?'false':'true'
+              fields.setReadOnly(value)
             },
             focus(target){
               if(instanceDestroyed||readOnly) return
